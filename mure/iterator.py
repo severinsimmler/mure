@@ -15,6 +15,9 @@ from mure.queue import Queue
 
 LOGGER = Logger(__name__)
 
+# how many responses may be fetched ahead of the consumer, as a multiple of the batch size
+WINDOW_FACTOR = 2
+
 
 class AsyncResponseIterator(AsyncIterator[Response]):
     """Iterator that fetches responses concurrently."""
@@ -34,15 +37,15 @@ class AsyncResponseIterator(AsyncIterator[Response]):
             Resources to request.
         batch_size : int, optional
             Number of resources to request concurrently, by default 5.
-        enable_cache : bool, optional
-            Whether to use a cache for storing responses, by default False.
+        cache : Cache | None, optional
+            Which kind of cache to use, by default None.
         """
         self.requests = requests
         self.num_requests = len(requests)
         self.batch_size = batch_size
         self._storage = get_storage(cache)
         self._log_errors = bool(os.environ.get("MURE_LOG_ERRORS"))
-        self._queue = Queue(self.num_requests)
+        self._queue = Queue(self.num_requests, window=WINDOW_FACTOR * batch_size)
         self._task = None
         self._is_cleaned_up = False
 
@@ -114,11 +117,6 @@ class AsyncResponseIterator(AsyncIterator[Response]):
 
     async def aconsume_next_response(self) -> Response | None:
         """Consume the next response.
-
-        Parameters
-        ----------
-        priority : int
-            Priority of the request to consume.
 
         Returns
         -------
@@ -193,13 +191,23 @@ class AsyncResponseIterator(AsyncIterator[Response]):
 
             LOGGER.debug(f"Start firing request with priority {priority}")
 
-            # send the request...
-            response = await session.send(_request, follow_redirects=session.follow_redirects)
+            # the timeouts of the HTTP client apply to each operation (connect, every read,
+            # ...) separately, so a server trickling data could keep a request busy forever
+            # without a deadline for the whole request, including redirects
+            try:
+                async with asyncio.timeout(request.timeout):
+                    # send the request...
+                    response = await session.send(
+                        _request,
+                        follow_redirects=session.follow_redirects,
+                    )
 
-            LOGGER.debug(f"Finished firing request with priority {priority}")
+                    LOGGER.debug(f"Finished firing request with priority {priority}")
 
-            # ...and read the content
-            content = await response.aread()
+                    # ...and read the content
+                    content = await response.aread()
+            except TimeoutError as error:
+                raise TimeoutError(f"Request didn't complete within {request.timeout}s") from error
 
             response = Response(
                 status=response.status_code,
@@ -224,7 +232,9 @@ class AsyncResponseIterator(AsyncIterator[Response]):
                 headers={},
             )
 
-        if self._storage is not None:
+        # a failed request (e.g. a timeout or a connection error) is most likely transient,
+        # so caching it would make the failure permanent
+        if self._storage is not None and response.status != 0:
             await self._storage.asave_response(request, response)
 
         return response
@@ -248,7 +258,18 @@ class AsyncResponseIterator(AsyncIterator[Response]):
             Shared iterator yielding the priority and the resource to request.
         """
         # pulling from the iterator is atomic, because there is no await in between
+        task = asyncio.current_task()
+
         for priority, request in requests:
+            # the http client may absorb a cancellation that arrives while it is closing a
+            # connection and return normally, so check explicitly instead of firing (or
+            # waiting to fire) yet another request nobody is going to consume
+            if task is not None and task.cancelling():
+                raise CancelledError
+
+            # do not fetch arbitrarily far ahead of a slow consumer
+            await self._queue.wait_for_slot(priority)
+
             LOGGER.debug(f"Scheduling request with priority {priority}")
 
             response = await self._asend_request(session, request, priority)

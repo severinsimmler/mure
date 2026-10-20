@@ -1,7 +1,7 @@
 from collections.abc import Generator
 
 from mure.cache import Cache
-from mure.models import Request, Resource, Response
+from mure.models import Method, Request, Resource, Response
 from mure.utils import fetch_responses
 
 
@@ -27,25 +27,7 @@ def delete(
     Generator[Response]
         The server's responses for each resource.
     """
-    return (
-        response
-        for response in fetch_responses(
-            [
-                Request(
-                    "DELETE",
-                    resource["url"],
-                    headers=resource.get("headers"),
-                    params=resource.get("params"),
-                    data=resource.get("data"),
-                    json=resource.get("json"),
-                    timeout=resource.get("timeout"),
-                )
-                for resource in resources
-            ],
-            batch_size=batch_size,
-            cache=cache,
-        )
-    )
+    return _request("DELETE", resources, batch_size=batch_size, cache=cache)
 
 
 def get(
@@ -70,25 +52,7 @@ def get(
     Generator[Response]
         The server's responses for each resource.
     """
-    return (
-        response
-        for response in fetch_responses(
-            [
-                Request(
-                    "GET",
-                    resource["url"],
-                    headers=resource.get("headers"),
-                    params=resource.get("params"),
-                    data=resource.get("data"),
-                    json=resource.get("json"),
-                    timeout=resource.get("timeout"),
-                )
-                for resource in resources
-            ],
-            batch_size=batch_size,
-            cache=cache,
-        )
-    )
+    return _request("GET", resources, batch_size=batch_size, cache=cache)
 
 
 def head(
@@ -113,25 +77,7 @@ def head(
     Generator[Response]
         The server's responses for each resource.
     """
-    return (
-        response
-        for response in fetch_responses(
-            [
-                Request(
-                    "HEAD",
-                    resource["url"],
-                    headers=resource.get("headers"),
-                    params=resource.get("params"),
-                    data=resource.get("data"),
-                    json=resource.get("json"),
-                    timeout=resource.get("timeout"),
-                )
-                for resource in resources
-            ],
-            batch_size=batch_size,
-            cache=cache,
-        )
-    )
+    return _request("HEAD", resources, batch_size=batch_size, cache=cache)
 
 
 def patch(
@@ -156,25 +102,7 @@ def patch(
     Generator[Response]
         The server's responses for each resource.
     """
-    return (
-        response
-        for response in fetch_responses(
-            [
-                Request(
-                    "PATCH",
-                    resource["url"],
-                    headers=resource.get("headers"),
-                    params=resource.get("params"),
-                    data=resource.get("data"),
-                    json=resource.get("json"),
-                    timeout=resource.get("timeout"),
-                )
-                for resource in resources
-            ],
-            batch_size=batch_size,
-            cache=cache,
-        )
-    )
+    return _request("PATCH", resources, batch_size=batch_size, cache=cache)
 
 
 def post(
@@ -199,25 +127,7 @@ def post(
     Generator[Response]
         The server's responses for each resource.
     """
-    return (
-        response
-        for response in fetch_responses(
-            [
-                Request(
-                    "POST",
-                    resource["url"],
-                    headers=resource.get("headers"),
-                    params=resource.get("params"),
-                    data=resource.get("data"),
-                    json=resource.get("json"),
-                    timeout=resource.get("timeout"),
-                )
-                for resource in resources
-            ],
-            batch_size=batch_size,
-            cache=cache,
-        )
-    )
+    return _request("POST", resources, batch_size=batch_size, cache=cache)
 
 
 def put(
@@ -242,22 +152,30 @@ def put(
     Generator[Response]
         The server's responses for each resource.
     """
-    return (
-        response
-        for response in fetch_responses(
-            [
-                Request(
-                    "PUT",
-                    resource["url"],
-                    headers=resource.get("headers"),
-                    params=resource.get("params"),
-                    data=resource.get("data"),
-                    json=resource.get("json"),
-                    timeout=resource.get("timeout"),
-                )
-                for resource in resources
-            ],
-            batch_size=batch_size,
-            cache=cache,
-        )
+    return _request("PUT", resources, batch_size=batch_size, cache=cache)
+
+
+def _request(
+    method: Method,
+    resources: list[Resource],
+    *,
+    batch_size: int,
+    cache: Cache | None,
+) -> Generator[Response]:
+    """Perform a request with the given HTTP method for each resource."""
+    return fetch_responses(
+        [
+            Request(
+                method,
+                resource["url"],
+                headers=resource.get("headers"),
+                params=resource.get("params"),
+                data=resource.get("data"),
+                json=resource.get("json"),
+                timeout=resource.get("timeout"),
+            )
+            for resource in resources
+        ],
+        batch_size=batch_size,
+        cache=cache,
     )

@@ -84,8 +84,14 @@ class Request:
 
     @property
     def url(self) -> str:
-        """Return the URL of the request."""
-        return f"{self.scheme}://{self.netloc}{self.path}"
+        """Return the URL of the request (without query string, see `params`)."""
+        url = f"{self.scheme}://{self.netloc}{self.path}"
+
+        if self.url_parts.params:
+            # parameters of the last path segment, e.g. `/path;key=value`
+            url = f"{url};{self.url_parts.params}"
+
+        return url
 
     @cached_property
     def url_parts(self) -> ParseResult:
@@ -100,7 +106,9 @@ class Request:
     @property
     def netloc(self) -> str:
         """Return the URL network location of the request."""
-        return self.url_parts.netloc.lower()
+        # only the host is case-insensitive, credentials (`user:password@`) are not
+        userinfo, at, host = self.url_parts.netloc.rpartition("@")
+        return f"{userinfo}{at}{host.lower()}"
 
     @property
     def path(self) -> str:
@@ -218,8 +226,12 @@ class Response:
         HTTP status reason.
     url : str
         URL of the response.
-    text : str
-        Response body.
+    content : bytes
+        Raw response body.
+    encoding : str | None
+        Encoding of the response body.
+    headers : Mapping[str, str]
+        HTTP headers of the response.
     """
 
     def __init__(

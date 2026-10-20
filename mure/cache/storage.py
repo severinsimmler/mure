@@ -1,4 +1,7 @@
+import asyncio
 import importlib.util
+import os
+import tempfile
 from abc import ABC, abstractmethod
 from asyncio import Lock
 from pathlib import Path
@@ -220,13 +223,7 @@ class FileStorage(Storage):
     """File storage for HTTP responses."""
 
     def __init__(self):
-        """Initialize storage.
-
-        Parameters
-        ----------
-        directory : Path
-            Directory to store cached responses.
-        """
+        """Initialize storage."""
         if not importlib.util.find_spec("msgpack"):
             raise ImportError("Install mure with the `msgpack` extra dependencies")
 
@@ -261,23 +258,12 @@ class FileStorage(Storage):
         response : Response
             Response to save.
         """
-        import msgpack
-
         async with self._lock:
-            filepath = self.directory / f"{request.sha256()}.msgpack"
-            with filepath.open("wb") as f:
-                msgpack.dump(
-                    {
-                        "url": response.url,
-                        "headers": response.headers,
-                        "status": response.status,
-                        "ok": response.ok,
-                        "reason": response.reason,
-                        "content": response.content,
-                        "encoding": response.encoding,
-                    },
-                    f,
-                )
+            try:
+                # file I/O would otherwise block the event loop and all requests in flight
+                await asyncio.to_thread(self._save_response, request, response)
+            except Exception as error:
+                LOGGER.warning(f"Failed to save response for {request.url}: {error}")
 
     async def aget_response(self, request: Request) -> Response | None:
         """Get a cached response for a request.
@@ -292,21 +278,71 @@ class FileStorage(Storage):
         Response | None
             Cached response, or None if not found.
         """
+        async with self._lock:
+            try:
+                return await asyncio.to_thread(self._get_response, request)
+            except Exception as error:
+                # e.g. a corrupt file, which is treated like a cache miss
+                LOGGER.warning(f"Failed to get response for {request.url}: {error}")
+
+        return None
+
+    def _build_filepath(self, request: Request) -> Path:
+        """Return the path of the file holding the cached response for a request."""
+        return self.directory / f"{request.sha256()}.msgpack"
+
+    def _save_response(self, request: Request, response: Response):
+        """Write a response to its file."""
         import msgpack
 
-        async with self._lock:
-            filepath = self.directory / f"{request.sha256()}.msgpack"
-            if not filepath.exists():
-                return None
+        filepath = self._build_filepath(request)
 
-            with filepath.open("rb") as f:
-                data = msgpack.load(f)
-                return Response(
-                    ok=bool(data["ok"]),  # type: ignore
-                    status=data["status"],  # type: ignore
-                    reason=data["reason"],  # type: ignore
-                    url=data["url"],  # type: ignore
-                    content=data["content"],  # type: ignore
-                    encoding=data["encoding"],  # type: ignore
-                    headers=data["headers"],  # type: ignore
+        # write to a temporary file first and move it into place afterwards, so that an
+        # interrupted write can never leave a truncated file behind
+        with tempfile.NamedTemporaryFile(
+            "wb",
+            dir=self.directory,
+            prefix=f".{filepath.stem}-",
+            suffix=".tmp",
+            delete=False,
+        ) as f:
+            try:
+                msgpack.dump(
+                    {
+                        "url": response.url,
+                        "headers": response.headers,
+                        "status": response.status,
+                        "ok": response.ok,
+                        "reason": response.reason,
+                        "content": response.content,
+                        "encoding": response.encoding,
+                    },
+                    f,
                 )
+            except BaseException:
+                f.close()
+                Path(f.name).unlink(missing_ok=True)
+                raise
+
+        os.replace(f.name, filepath)
+
+    def _get_response(self, request: Request) -> Response | None:
+        """Read a response from its file."""
+        import msgpack
+
+        filepath = self._build_filepath(request)
+        if not filepath.exists():
+            return None
+
+        with filepath.open("rb") as f:
+            data = msgpack.load(f)
+
+        return Response(
+            ok=bool(data["ok"]),
+            status=data["status"],
+            reason=data["reason"],
+            url=data["url"],
+            content=data["content"],
+            encoding=data["encoding"],
+            headers=data["headers"],
+        )

@@ -43,6 +43,8 @@ Pass a list of dictionaries with at least a value for `url` and get a generator 
 
 The number of requests fired at the same time will never exceed `batch_size`. This is a rolling window, not a barrier: `batch_size` workers pull from a shared iterator of requests, so the next request is fired as soon as any one of the in-flight requests finishes – there is no waiting for the whole batch to complete. Responses are still yielded in the order of the resources you passed in.
 
+Responses are only fetched ahead of what you have consumed so far by at most twice the `batch_size`, so a slow consumer (or a single slow request holding up the order) does not cause all remaining responses to pile up in memory.
+
 Nothing happens until you start consuming the generator, and if you stop early (e.g. by
 breaking out of the loop), the requests that have not been fired yet are cancelled:
 
@@ -81,8 +83,7 @@ A resource is a dictionary with at least a `url`. All other keys are optional:
 ... ]
 ```
 
-A request is never sent without a timeout: values greater than 30 seconds are capped at
-30, and `None` (or a non-positive value) falls back to the default of 10 seconds.
+A request is never sent without a timeout: values greater than 30 seconds are capped at 30, and `None` (or a non-positive value) falls back to the default of 10 seconds. The timeout applies to the whole request (connecting, following redirects and reading the body), so a server sending its response slowly cannot exceed it either.
 
 ### HTTP Methods
 
@@ -130,7 +131,7 @@ So check `ok` (or `status`) rather than wrapping the loop in a `try`.
 
 ### Verbosity
 
-Control verbosity with the `MURE_LOG_ERRORS` environment variable:
+Control verbosity with the `MURE_LOG_ERRORS` environment variable (errors are logged to stderr):
 
 ```python
 >>> import os
@@ -210,4 +211,4 @@ You can also use the in-memory storage with `Cache.MEMORY`. This cache only pers
 There is also a `Cache.FILE` which stores the responses on disk (in a folder `.mure-cache` in the current working directory).
 
 > [!NOTE]
-> Caching does not respect any `Cache-Control` HTTP headers or something like that. It just writes all responses, including unsuccessful ones, into the cache and may reuse them instead of firing another request. There is also no TTL mechanism.
+> Caching does not respect any `Cache-Control` HTTP headers or something like that. It just writes all responses, including unsuccessful ones (e.g. `404` or `500`), into the cache and may reuse them instead of firing another request. There is also no TTL mechanism. Requests that failed without a response from the server (`status` `0`, e.g. a timeout or a connection error) are not cached, since they are most likely transient.

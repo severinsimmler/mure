@@ -2,6 +2,7 @@ import sys
 from logging import Formatter, StreamHandler, getLogger
 from logging import Logger as _Logger
 
+NOTSET = 0
 DEBUG = 10
 INFO = 20
 WARNING = 30
@@ -19,16 +20,19 @@ class Logger:
         self._logger = getLogger(name)
         self._formatter = Formatter("[%(asctime)s] [%(levelname)s] %(message)s")
 
-        # stream handler to stdout, added only once per underlying logger so that
-        # instantiating Logger repeatedly does not duplicate every message
-        self._stream_handler = StreamHandler(sys.stdout)
+        # stream handler to stderr (stdout is for the application's output), added only
+        # once per underlying logger so that instantiating Logger repeatedly does not
+        # duplicate every message
+        self._stream_handler = StreamHandler(sys.stderr)
         self._stream_handler.setFormatter(self._formatter)
 
         if not any(isinstance(h, StreamHandler) for h in self._logger.handlers):
             self._logger.addHandler(self._stream_handler)
 
-        # set level of both the logger and the handler to INFO by default
-        self.set_level("INFO")
+        # set level of both the logger and the handler to INFO by default, unless the
+        # application has already configured a level for this logger
+        if self._logger.level == NOTSET:
+            self.set_level("INFO")
 
     def set_level(self, level: str | int):
         """Set log level.

@@ -1,4 +1,4 @@
-name: Build and publish wheels
+name: Test, build and publish wheels
 
 on:
   push:

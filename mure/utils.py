@@ -1,6 +1,6 @@
 import asyncio
 import contextlib
-from asyncio import CancelledError
+from asyncio import CancelledError, Semaphore
 from collections.abc import Generator
 from queue import SimpleQueue
 from threading import Event, Thread
@@ -40,8 +40,13 @@ def fetch_responses(
     context: dict = {}
 
     async def main():
+        # released once by the consumer for every response it asks for, so that responses
+        # are only taken from the iterator on demand. otherwise everything would be fetched
+        # into the (unbounded) queue no matter how slowly the consumer is iterating
+        context["demand"] = Semaphore(0)
         context["loop"] = asyncio.get_running_loop()
         context["task"] = asyncio.current_task()
+
         started.set()
 
         try:
@@ -50,7 +55,14 @@ def fetch_responses(
                 batch_size=batch_size,
                 cache=cache,
             ) as responses:
-                async for response in responses:
+                while True:
+                    await context["demand"].acquire()
+
+                    try:
+                        response = await anext(responses)
+                    except StopAsyncIteration:
+                        break
+
                     queue.put(response)
         except CancelledError:
             # the generator was closed before all responses were consumed
@@ -70,30 +82,37 @@ def fetch_responses(
     thread = Thread(target=run_main, daemon=True)
     thread.start()
 
-    is_finished = False
+    # main() sets this immediately, so this can only time out if the event loop is broken
+    if not started.wait(timeout=5):
+        raise RuntimeError("Unable to start fetching the responses")
+
     try:
         while True:
+            # ask for the next response, which also starts fetching on the first call
+            context["loop"].call_soon_threadsafe(context["demand"].release)
+
             response = queue.get()
 
             # no more responses to fetch
             if response is None:
-                is_finished = True
                 break
 
             if isinstance(response, BaseException):
                 raise response
 
             yield response
-    finally:
+    except BaseException:
         # the consumer may abandon the generator early (e.g. by breaking out of the
-        # loop), in which case the remaining requests must not be fired anymore
-        if started.wait(timeout=5):
-            # RuntimeError is raised if the generator is only collected at interpreter shutdown;
-            # the thread is a daemon, so leaving it running is fine in that case
-            with contextlib.suppress(RuntimeError):
-                if not is_finished:
-                    # cancelling once everything has been fetched would interrupt the
-                    # clean shutdown (e.g. closing the cache's database connection)
-                    context["loop"].call_soon_threadsafe(context["task"].cancel)
+        # loop), in which case the remaining requests must not be fired anymore. this
+        # is not done once everything has been fetched, since it would interrupt the
+        # clean shutdown (e.g. closing the cache's database connection)
+        #
+        # RuntimeError is raised if the generator is only collected at interpreter shutdown;
+        # the thread is a daemon, so leaving it running is fine in that case
+        with contextlib.suppress(RuntimeError):
+            context["loop"].call_soon_threadsafe(context["task"].cancel)
 
-                thread.join()
+        raise
+    finally:
+        with contextlib.suppress(RuntimeError):
+            thread.join()

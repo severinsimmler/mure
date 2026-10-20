@@ -1,30 +1,31 @@
 [project]
 name = "mure"
-version = "5.3.3"
+version = "5.4.0"
 description = "Perform multiple HTTP requests concurrently – without worrying about async/await."
 authors = [{ name = "Severin Simmler", email = "s.simmler@snapaddy.com" }]
 requires-python = ">=3.11"
 readme = "README.md"
 dependencies = [
-    "charset-normalizer>=3.5.1",
-    "httpx2[http2,brotli,zstd]>=2.12.0",
-    "orjson>=3.12.0",
+    "charset-normalizer>=3.5.0",
+    "httpx2[http2,brotli,zstd]>=2.15.0",
+    "orjson>=3.13.0",
 ]
 
 [project.optional-dependencies]
 sqlite = [
-    "aiosqlite>=0.22.1",
-    "databank>=1.1.0"
+    "aiosqlite>=0.22.0",
+    "databank>=1.1.0",
+    "sqlalchemy[asyncio]>=2.1.0",
 ]
 msgpack = [
-    "msgpack>=1.2.1"
+    "msgpack>=1.2.0"
 ]
 
 [dependency-groups]
 dev = [
-    "pytest>=9.1.1",
-    "pre-commit>=4.6.2",
-    "ruff>=0.16.4"
+    "pytest>=9.1.0",
+    "pre-commit>=4.7.0",
+    "ruff>=0.17.0"
 ]
 
 [build-system]
