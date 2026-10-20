@@ -163,6 +163,10 @@ def _request(
     cache: Cache | None,
 ) -> Generator[Response]:
     """Perform a request with the given HTTP method for each resource."""
+    # with no worker to fire the requests, the consumer would wait forever
+    if batch_size < 1:
+        raise ValueError(f"batch_size must be at least 1, got {batch_size}")
+
     return fetch_responses(
         [
             Request(
