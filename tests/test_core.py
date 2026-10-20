@@ -5,12 +5,12 @@ import mure
 from mure.models import Resource, Response
 
 
-def test_get(server: HTTPServer):
-    server.expect_request("/get").respond_with_json({})
+def test_get(httpserver: HTTPServer):
+    httpserver.expect_request("/get").respond_with_json({})
 
     resources: list[Resource] = [
-        {"url": server.url_for("/get")},
-        {"url": server.url_for("/get"), "params": {"foo": "bar"}},
+        {"url": httpserver.url_for("/get")},
+        {"url": httpserver.url_for("/get"), "params": {"foo": "bar"}},
         {"url": "invalid"},
     ]
 
@@ -20,20 +20,20 @@ def test_get(server: HTTPServer):
     assert responses[0].ok
     assert responses[1].ok
     assert not responses[2].ok
-    assert sorted(request.query_string for request, _ in server.log) == [b"", b"foo=bar"]
+    assert sorted(request.query_string for request, _ in httpserver.log) == [b"", b"foo=bar"]
 
 
-def test_post(server: HTTPServer):
-    server.expect_request(
+def test_post(httpserver: HTTPServer):
+    httpserver.expect_request(
         "/post",
         method="POST",
         json={"foo": "bar"},
     ).respond_with_data("json")
-    server.expect_request("/post", method="POST").respond_with_data("empty")
+    httpserver.expect_request("/post", method="POST").respond_with_data("empty")
 
     resources: list[Resource] = [
-        {"url": server.url_for("/post")},
-        {"url": server.url_for("/post"), "json": {"foo": "bar"}},
+        {"url": httpserver.url_for("/post")},
+        {"url": httpserver.url_for("/post"), "json": {"foo": "bar"}},
     ]
 
     responses = list(mure.post(resources))

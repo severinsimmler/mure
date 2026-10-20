@@ -11,17 +11,17 @@ from mure.iterator import WINDOW_FACTOR
 from mure.models import Resource
 
 
-def test_order_is_preserved(server: HTTPServer):
+def test_order_is_preserved(httpserver: HTTPServer):
     delays = [0.3, 0.0, 0.2, 0.0, 0.1]
     for i, seconds in enumerate(delays):
-        server.expect_request(
+        httpserver.expect_request(
             "/delay",
             query_string=f"i={i}",
         ).respond_with_handler(delayed(seconds, str(i)))
 
     resources: list[Resource] = [
         {
-            "url": server.url_for("/delay"),
+            "url": httpserver.url_for("/delay"),
             "params": {"i": str(i)},
         }
         for i in range(len(delays))
@@ -76,24 +76,24 @@ def test_batch_size_bounds_concurrency():
     assert peak == 3
 
 
-def test_nothing_is_fired_before_consuming(server: HTTPServer):
-    server.expect_request("/get").respond_with_json({})
+def test_nothing_is_fired_before_consuming(httpserver: HTTPServer):
+    httpserver.expect_request("/get").respond_with_json({})
 
-    responses = mure.get([{"url": server.url_for("/get")}])
+    responses = mure.get([{"url": httpserver.url_for("/get")}])
     time.sleep(0.2)
 
-    assert server.log == []
+    assert httpserver.log == []
 
     responses.close()
 
 
-def test_stopping_early_cancels_remaining_requests(server: HTTPServer):
-    server.expect_request("/delay").respond_with_handler(delayed(0.05))
+def test_stopping_early_cancels_remaining_requests(httpserver: HTTPServer):
+    httpserver.expect_request("/delay").respond_with_handler(delayed(0.05))
 
     batch_size = 2
     resources: list[Resource] = [
         {
-            "url": server.url_for("/delay"),
+            "url": httpserver.url_for("/delay"),
             "params": {"i": str(i)},
         }
         for i in range(50)
@@ -106,16 +106,16 @@ def test_stopping_early_cancels_remaining_requests(server: HTTPServer):
     time.sleep(0.2)
 
     # the consumed response plus at most what may be fetched ahead of the consumer
-    assert len(server.log) <= 1 + WINDOW_FACTOR * batch_size
+    assert len(httpserver.log) <= 1 + WINDOW_FACTOR * batch_size
 
 
-def test_slow_consumer_bounds_requests_ahead(server: HTTPServer):
-    server.expect_request("/get").respond_with_json({})
+def test_slow_consumer_bounds_requests_ahead(httpserver: HTTPServer):
+    httpserver.expect_request("/get").respond_with_json({})
 
     batch_size = 3
     resources: list[Resource] = [
         {
-            "url": server.url_for("/get"),
+            "url": httpserver.url_for("/get"),
             "params": {"i": str(i)},
         }
         for i in range(50)
@@ -126,17 +126,17 @@ def test_slow_consumer_bounds_requests_ahead(server: HTTPServer):
     time.sleep(0.5)
 
     # the consumed response plus what may be fetched ahead of the consumer
-    assert len(server.log) <= 1 + WINDOW_FACTOR * batch_size
+    assert len(httpserver.log) <= 1 + WINDOW_FACTOR * batch_size
 
     assert len(list(responses)) == 49
-    assert len(server.log) == 50
+    assert len(httpserver.log) == 50
 
 
-def test_timeout_limits_whole_request(server: HTTPServer):
-    server.expect_request("/trickle").respond_with_handler(trickle)
+def test_timeout_limits_whole_request(httpserver: HTTPServer):
+    httpserver.expect_request("/trickle").respond_with_handler(trickle)
 
     start = time.monotonic()
-    response = next(mure.get([{"url": server.url_for("/trickle"), "timeout": 1}]))
+    response = next(mure.get([{"url": httpserver.url_for("/trickle"), "timeout": 1}]))
 
     assert time.monotonic() - start < 3
     assert response.status == 0

@@ -6,10 +6,10 @@ import mure
 from mure.models import DEFAULT_TIMEOUT, MAX_TIMEOUT, Request
 
 
-def test_invalid_json(server: HTTPServer):
-    server.expect_request("/text").respond_with_data("not json")
+def test_invalid_json(httpserver: HTTPServer):
+    httpserver.expect_request("/text").respond_with_data("not json")
 
-    response = next(mure.get([{"url": server.url_for("/text")}]))
+    response = next(mure.get([{"url": httpserver.url_for("/text")}]))
 
     assert response.ok
 
