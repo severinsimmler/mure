@@ -194,8 +194,10 @@ class AsyncResponseIterator(AsyncIterator[Response]):
             # the timeouts of the HTTP client apply to each operation (connect, every read,
             # ...) separately, so a server trickling data could keep a request busy forever
             # without a deadline for the whole request, including redirects
+            deadline = asyncio.timeout(request.timeout)
+
             try:
-                async with asyncio.timeout(request.timeout):
+                async with deadline:
                     # send the request...
                     response = await session.send(
                         _request,
@@ -207,6 +209,10 @@ class AsyncResponseIterator(AsyncIterator[Response]):
                     # ...and read the content
                     content = await response.aread()
             except TimeoutError as error:
+                # any other TimeoutError raised by the client is not about the deadline
+                if not deadline.expired():
+                    raise
+
                 raise TimeoutError(f"Request didn't complete within {request.timeout}s") from error
 
             response = Response(
