@@ -23,9 +23,12 @@ msgpack = [
 
 [dependency-groups]
 dev = [
-    "pytest>=9.1.0",
     "pre-commit>=4.7.0",
-    "ruff>=0.17.0"
+    "ruff>=0.17.0",
+]
+test = [
+    "pytest>=9.1.0",
+    "pytest-httpserver>=1.2.0",
 ]
 
 [build-system]
