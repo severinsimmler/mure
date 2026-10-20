@@ -1,7 +1,5 @@
 import asyncio
 import importlib.util
-import os
-import tempfile
 from abc import ABC, abstractmethod
 from asyncio import Lock
 from pathlib import Path
@@ -128,7 +126,7 @@ class SQLiteStorage(Storage):
                     },
                 )
             except Exception as error:
-                LOGGER.warning(f"Failed to save response for {request.url}: {error}")
+                LOGGER.warning(f"Failed to save response for {request.netloc}: {error}")
 
     async def aget_response(self, request: Request) -> Response | None:
         """Get a cached response for a request.
@@ -159,7 +157,7 @@ class SQLiteStorage(Storage):
                         headers=orjson.loads(record["headers"]),
                     )
             except Exception as error:
-                LOGGER.warning(f"Failed to get response for {request.url}: {error}")
+                LOGGER.warning(f"Failed to get response for {request.netloc}: {error}")
 
         return None
 
@@ -263,7 +261,7 @@ class FileStorage(Storage):
                 # file I/O would otherwise block the event loop and all requests in flight
                 await asyncio.to_thread(self._save_response, request, response)
             except Exception as error:
-                LOGGER.warning(f"Failed to save response for {request.url}: {error}")
+                LOGGER.warning(f"Failed to save response for {request.netloc}: {error}")
 
     async def aget_response(self, request: Request) -> Response | None:
         """Get a cached response for a request.
@@ -283,7 +281,7 @@ class FileStorage(Storage):
                 return await asyncio.to_thread(self._get_response, request)
             except Exception as error:
                 # e.g. a corrupt file, which is treated like a cache miss
-                LOGGER.warning(f"Failed to get response for {request.url}: {error}")
+                LOGGER.warning(f"Failed to get response for {request.netloc}: {error}")
 
         return None
 
@@ -295,42 +293,26 @@ class FileStorage(Storage):
         """Write a response to its file."""
         import msgpack
 
-        filepath = self._build_filepath(request)
-
-        # write to a temporary file first and move it into place afterwards, so that an
-        # interrupted write can never leave a truncated file behind
-        with tempfile.NamedTemporaryFile(
-            "wb",
-            dir=self.directory,
-            prefix=f".{filepath.stem}-",
-            suffix=".tmp",
-            delete=False,
-        ) as f:
-            try:
-                msgpack.dump(
-                    {
-                        "url": response.url,
-                        "headers": response.headers,
-                        "status": response.status,
-                        "ok": response.ok,
-                        "reason": response.reason,
-                        "content": response.content,
-                        "encoding": response.encoding,
-                    },
-                    f,
-                )
-            except BaseException:
-                f.close()
-                Path(f.name).unlink(missing_ok=True)
-                raise
-
-        os.replace(f.name, filepath)
+        with self._build_filepath(request).open("wb") as f:
+            msgpack.dump(
+                {
+                    "url": response.url,
+                    "headers": response.headers,
+                    "status": response.status,
+                    "ok": response.ok,
+                    "reason": response.reason,
+                    "content": response.content,
+                    "encoding": response.encoding,
+                },
+                f,
+            )
 
     def _get_response(self, request: Request) -> Response | None:
         """Read a response from its file."""
         import msgpack
 
         filepath = self._build_filepath(request)
+
         if not filepath.exists():
             return None
 

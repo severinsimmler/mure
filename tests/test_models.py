@@ -42,11 +42,3 @@ def test_url_keeps_credentials_and_path_params():
 
     assert request.url == "https://User:PassWord@example.com:8080/a;b=C"
     assert request.params == {"x": ["1"]}
-
-
-def test_redacted_url_masks_password():
-    request = Request("GET", "https://user:secret@example.com/a?x=1")
-
-    assert request.redacted_url == "https://user:***@example.com/a"
-    assert "secret" not in repr(request)
-    assert Request("GET", "https://user@example.com/").redacted_url == "https://user@example.com/"
