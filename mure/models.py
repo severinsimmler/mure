@@ -13,11 +13,8 @@ Method = Literal["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"]
 # json serializable types
 Serializable = dict | list | str | int | float | bool | None
 
-# request timeout in seconds used if a resource does not specify a valid one
-DEFAULT_TIMEOUT = 10
-
-# no request is allowed to wait longer than this, no matter what the resource says
-MAX_TIMEOUT = 30
+# request timeout in seconds used if a resource does not specify one
+DEFAULT_TIMEOUT = 60
 
 
 class Resource(TypedDict):
@@ -28,7 +25,7 @@ class Resource(TypedDict):
     params: NotRequired[Mapping[str, str] | None]
     data: NotRequired[Serializable]
     json: NotRequired[Serializable]
-    timeout: NotRequired[int | None]
+    timeout: NotRequired[int]
 
 
 class Request:
@@ -48,10 +45,14 @@ class Request:
         Request body, by default None.
     json : Serializable, optional
         JSON request body, by default None.
-    timeout : int | None, optional
-        Request timeout in seconds, by default 10. Clamped to at most 30 seconds; None
-        (or any non-positive value) falls back to the default, so a request can never be
-        sent without a timeout.
+    timeout : int, optional
+        Request timeout in seconds, by default 60. Must be a positive integer, so a
+        request can never be sent without a timeout.
+
+    Raises
+    ------
+    ValueError
+        If the timeout is not a positive integer.
     """
 
     def __init__(
@@ -63,11 +64,11 @@ class Request:
         params: Mapping[str, str] | None = None,
         data: Any | None = None,
         json: Any | None = None,
-        timeout: int | None = DEFAULT_TIMEOUT,
+        timeout: int = DEFAULT_TIMEOUT,
     ):
         self.data = data
         self.json = json
-        self.timeout = self._clamp_timeout(timeout)
+        self.timeout = self._validate_timeout(timeout)
         self._method = method
         self._url = url
         self._headers = headers
@@ -157,24 +158,29 @@ class Request:
         return hashlib.sha256(data).hexdigest()
 
     @staticmethod
-    def _clamp_timeout(timeout: int | None) -> int:
-        """Return a timeout that is always set and never exceeds the maximum.
+    def _validate_timeout(timeout: int) -> int:
+        """Return the timeout if it is valid.
 
         Parameters
         ----------
-        timeout : int | None
+        timeout : int
             Requested timeout in seconds.
 
         Returns
         -------
         int
-            The requested timeout, capped at `MAX_TIMEOUT`, or `DEFAULT_TIMEOUT` if
-            None or not positive.
-        """
-        if timeout is None or timeout <= 0:
-            return DEFAULT_TIMEOUT
+            The requested timeout.
 
-        return min(timeout, MAX_TIMEOUT)
+        Raises
+        ------
+        ValueError
+            If the timeout is not a positive integer (e.g. None).
+        """
+        # bool is a subclass of int, but True is not a meaningful timeout
+        if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout <= 0:
+            raise ValueError(f"timeout must be a positive integer, got {timeout!r}")
+
+        return timeout
 
     def _normalize(self, value: Any) -> Any:
         """Normalize a value for hashing.

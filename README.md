@@ -69,7 +69,7 @@ A resource is a dictionary with at least a `url`. All other keys are optional:
 | `params` | `Mapping[str, str] \| None` | URL parameters, merged with any query string already in `url`. |
 | `data` | JSON serializable | Request body. |
 | `json` | JSON serializable | JSON request body. |
-| `timeout` | `int \| None` | Request timeout in seconds, by default 10, at most 30. |
+| `timeout` | `int` | Request timeout in seconds (positive), by default 60. |
 
 ```python
 >>> resources = [
@@ -78,12 +78,12 @@ A resource is a dictionary with at least a `url`. All other keys are optional:
 ...         "headers": {"Authorization": "Bearer token"},
 ...         "params": {"foo": "bar"},
 ...         "json": {"lorem": "ipsum"},
-...         "timeout": 30,
+...         "timeout": 60,
 ...     },
 ... ]
 ```
 
-A request is never sent without a timeout: values greater than 30 seconds are capped at 30, and `None` (or a non-positive value) falls back to the default of 10 seconds. The timeout applies to the whole request (connecting, following redirects and reading the body), so a server sending its response slowly cannot exceed it either.
+A request is never sent without a timeout: if `timeout` is omitted, the default of 60 seconds applies, there is no upper limit. `None` or anything else that is not a positive integer raises a `ValueError` before any request is sent. The timeout applies to the whole request (connecting, following redirects and reading the body), so a server sending its response slowly cannot exceed it either.
 
 ### HTTP Methods
 

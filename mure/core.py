@@ -1,7 +1,7 @@
 from collections.abc import Generator
 
 from mure.cache import Cache
-from mure.models import Method, Request, Resource, Response
+from mure.models import DEFAULT_TIMEOUT, Method, Request, Resource, Response
 from mure.utils import fetch_responses
 
 
@@ -176,7 +176,7 @@ def _request(
                 params=resource.get("params"),
                 data=resource.get("data"),
                 json=resource.get("json"),
-                timeout=resource.get("timeout"),
+                timeout=resource.get("timeout", DEFAULT_TIMEOUT),
             )
             for resource in resources
         ],

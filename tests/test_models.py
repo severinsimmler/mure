@@ -3,7 +3,7 @@ from orjson import JSONDecodeError
 from pytest_httpserver import HTTPServer
 
 import mure
-from mure.models import DEFAULT_TIMEOUT, MAX_TIMEOUT, Request
+from mure.models import DEFAULT_TIMEOUT, Request
 
 
 def test_invalid_json(httpserver: HTTPServer):
@@ -17,20 +17,20 @@ def test_invalid_json(httpserver: HTTPServer):
         response.json()
 
 
-@pytest.mark.parametrize(
-    ("timeout", "expected"),
-    [
-        (None, DEFAULT_TIMEOUT),
-        (0, DEFAULT_TIMEOUT),
-        (-1, DEFAULT_TIMEOUT),
-        (1, 1),
-        (MAX_TIMEOUT, MAX_TIMEOUT),
-        (MAX_TIMEOUT + 1, MAX_TIMEOUT),
-        (600, MAX_TIMEOUT),
-    ],
-)
-def test_timeout(timeout: int | None, expected: int):
-    assert Request("GET", "https://httpbin.org/get", timeout=timeout).timeout == expected
+@pytest.mark.parametrize("timeout", [1, 30, 600])
+def test_timeout(timeout: int):
+    assert Request("GET", "https://httpbin.org/get", timeout=timeout).timeout == timeout
+
+
+@pytest.mark.parametrize("timeout", [None, 0, -1, True, 1.5, "10"])
+def test_invalid_timeout(timeout):
+    with pytest.raises(ValueError, match="timeout must be a positive integer"):
+        Request("GET", "https://httpbin.org/get", timeout=timeout)
+
+
+def test_resource_with_invalid_timeout():
+    with pytest.raises(ValueError, match="timeout must be a positive integer"):
+        mure.get([{"url": "https://httpbin.org/get", "timeout": None}])
 
 
 def test_default_timeout():
