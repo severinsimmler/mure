@@ -238,6 +238,8 @@ class Response:
         Encoding of the response body.
     headers : Mapping[str, str]
         HTTP headers of the response.
+    is_cached : bool
+        True if the response was retrieved from the cache; otherwise, False.
     """
 
     def __init__(
@@ -250,6 +252,7 @@ class Response:
         content: bytes,
         encoding: str | None,
         headers: Mapping[str, str],
+        is_cached: bool = False,
     ):
         self.ok = ok
         self.status = status
@@ -258,6 +261,7 @@ class Response:
         self.content = content
         self.encoding = encoding
         self.headers = dict(headers)
+        self.is_cached = is_cached
 
     def __repr__(self) -> str:
         """Return the string representation of the response."""

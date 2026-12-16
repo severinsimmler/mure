@@ -155,6 +155,7 @@ class SQLiteStorage(Storage):
                         content=record["content"],
                         encoding=record["encoding"],
                         headers=orjson.loads(record["headers"]),
+                        is_cached=True,
                     )
             except Exception as error:
                 LOGGER.warning(f"Failed to get response for {request.netloc}: {error}")
@@ -198,7 +199,15 @@ class MemoryStorage(Storage):
             Response to save.
         """
         async with self._lock:
-            self._memory[request.sha256()] = response
+            self._memory[request.sha256()] = Response(
+                ok=response.ok,
+                status=response.status,
+                reason=response.reason,
+                url=response.url,
+                content=response.content,
+                encoding=response.encoding,
+                headers={header: value for header, value in response.headers.items()},
+            )
 
     async def aget_response(self, request: Request) -> Response | None:
         """Get a cached response for a request.
@@ -214,7 +223,11 @@ class MemoryStorage(Storage):
             Cached response, or None if not found.
         """
         async with self._lock:
-            return self._memory.get(request.sha256(), None)
+            if response := self._memory.get(request.sha256()):
+                response.is_cached = True
+                return response
+
+        return None
 
 
 class FileStorage(Storage):
@@ -327,4 +340,5 @@ class FileStorage(Storage):
             content=data["content"],
             encoding=data["encoding"],
             headers=data["headers"],
+            is_cached=True,
         )
