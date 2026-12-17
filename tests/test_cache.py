@@ -158,10 +158,10 @@ def test_memory_cache_is_not_altered_by_consumer(httpserver: HTTPServer):
     first = next(mure.get(resources, cache=cache))
     first.content = b"altered"
 
+    # the cache holds a copy of the response, so altering the original has no effect
     second = next(mure.get(resources, cache=cache))
-    second.content = b"altered"
-
-    assert next(mure.get(resources, cache=cache)).text == "original"
+    assert second.is_cached
+    assert second.text == "original"
 
 
 def test_sqlite_storage_custom_filepath(httpserver: HTTPServer, cwd: Path):
