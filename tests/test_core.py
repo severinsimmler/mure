@@ -53,3 +53,15 @@ def test_failed_request_does_not_raise():
 def test_invalid_batch_size(batch_size: int):
     with pytest.raises(ValueError, match="batch_size"):
         mure.get([{"url": "invalid"}], batch_size=batch_size)
+
+
+@pytest.mark.parametrize("method", ["DELETE", "HEAD", "OPTIONS", "PATCH", "PUT", "TRACE"])
+def test_method_helpers(httpserver: HTTPServer, method: str):
+    httpserver.expect_request("/endpoint", method=method).respond_with_data("")
+
+    helper = getattr(mure, method.lower())
+    responses = list(helper([{"url": httpserver.url_for("/endpoint")}]))
+
+    assert len(responses) == 1
+    assert responses[0].ok
+    assert [request.method for request, _ in httpserver.log] == [method]

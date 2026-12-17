@@ -5,7 +5,7 @@ from collections.abc import Generator
 from queue import SimpleQueue
 from threading import Event, Thread
 
-from mure.cache import Cache
+from mure.cache.config import CacheConfig
 from mure.iterator import AsyncResponseIterator
 from mure.models import Request, Response
 
@@ -14,7 +14,7 @@ def fetch_responses(
     requests: list[Request],
     *,
     batch_size: int = 5,
-    cache: Cache | None = None,
+    cache: CacheConfig | None = None,
 ) -> Generator[Response]:
     """Fetch responses for a list of requests.
 
@@ -24,7 +24,7 @@ def fetch_responses(
         Resources to request.
     batch_size : int
         Number of items to request per batch concurrently, by default 5.
-    cache : Cache | None, optional
+    cache : CacheConfig | None, optional
         Which kind of cache to use, by default None.
 
     Yields

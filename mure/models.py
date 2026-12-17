@@ -1,14 +1,12 @@
 import hashlib
 from collections.abc import Mapping, Sequence
 from functools import cached_property
-from typing import Any, Literal, NotRequired, TypedDict
+from http import HTTPMethod
+from typing import Any, NotRequired, TypedDict
 from urllib.parse import ParseResult, parse_qs, urlparse
 
 import orjson
 from charset_normalizer import from_bytes as detect_encoding
-
-# supported http methods
-Method = Literal["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"]
 
 # json serializable types
 Serializable = dict | list | str | int | float | bool | None
@@ -33,7 +31,7 @@ class Request:
 
     Parameters
     ----------
-    method : Literal["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"]
+    method : HTTPMethod
         HTTP method.
     url : str
         URL to request.
@@ -57,7 +55,7 @@ class Request:
 
     def __init__(
         self,
-        method: Method,
+        method: HTTPMethod,
         url: str,
         *,
         headers: Mapping[str, str] | None = None,
@@ -81,7 +79,7 @@ class Request:
     @property
     def method(self) -> str:
         """Return the HTTP method of the request."""
-        return self._method.strip().upper()
+        return str(self._method)
 
     @property
     def url(self) -> str:

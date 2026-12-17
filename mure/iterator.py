@@ -8,7 +8,7 @@ from typing import Self
 
 from httpx2 import AsyncClient, Limits
 
-from mure.cache import Cache, get_storage
+from mure.cache.config import CacheConfig
 from mure.logging import Logger
 from mure.models import Request, Response
 from mure.queue import Queue
@@ -27,7 +27,7 @@ class AsyncResponseIterator(AsyncIterator[Response]):
         requests: list[Request],
         *,
         batch_size: int = 5,
-        cache: Cache | None = None,
+        cache: CacheConfig | None = None,
     ):
         """Initialize a response iterator.
 
@@ -37,13 +37,13 @@ class AsyncResponseIterator(AsyncIterator[Response]):
             Resources to request.
         batch_size : int, optional
             Number of resources to request concurrently, by default 5.
-        cache : Cache | None, optional
+        cache : CacheConfig | None, optional
             Which kind of cache to use, by default None.
         """
         self.requests = requests
         self.num_requests = len(requests)
         self.batch_size = batch_size
-        self._storage = get_storage(cache)
+        self._cache = cache
         self._log_errors = bool(os.environ.get("MURE_LOG_ERRORS"))
         self._queue = Queue(self.num_requests, window=WINDOW_FACTOR * batch_size)
         self._task = None
@@ -103,11 +103,11 @@ class AsyncResponseIterator(AsyncIterator[Response]):
             with contextlib.suppress(CancelledError):
                 await self._task
 
-        if self._storage is not None:
+        if self._cache is not None:
             # the consumer may stop iterating at any time (e.g. by breaking out of the
             # loop), which cancels this task; closing the storage must not be
             # interrupted halfway through, otherwise connections are left dangling
-            task = asyncio.create_task(self._storage.acleanup())
+            task = asyncio.create_task(self._cache.storage.acleanup())
 
             try:
                 await asyncio.shield(task)
@@ -123,9 +123,9 @@ class AsyncResponseIterator(AsyncIterator[Response]):
         Response | None
             Next response, or None if there are no more responses to consume.
         """
-        if self._storage is not None and not self._storage.exists:
+        if self._cache is not None and not self._cache.storage.exists:
             # make sure the storage is set up and exists
-            await self._storage.asetup()
+            await self._cache.storage.asetup()
 
         if self._task is None:
             self._task = asyncio.create_task(self._afetch_responses())
@@ -175,7 +175,9 @@ class AsyncResponseIterator(AsyncIterator[Response]):
         Response
             The server's response.
         """
-        if self._storage is not None and (response := await self._storage.aget_response(request)):
+        if self._cache is not None and (
+            response := await self._cache.storage.aget_response(request)
+        ):
             return response
 
         try:
@@ -240,8 +242,10 @@ class AsyncResponseIterator(AsyncIterator[Response]):
 
         # a failed request (e.g. a timeout or a connection error) is most likely transient,
         # so caching it would make the failure permanent
-        if self._storage is not None and response.status != 0:
-            await self._storage.asave_response(request, response)
+        if self._cache is not None and (
+            self._cache.status_codes is None or response.status in self._cache.status_codes
+        ):
+            await self._cache.storage.asave_response(request, response)
 
         return response
 

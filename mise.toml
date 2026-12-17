@@ -7,6 +7,6 @@ uv_venv_auto = "create|source"
 [tasks.setup]
 description = "Run the initial project setup"
 run = """
-    uv sync
+    uv sync --all-extras --all-groups
     uv run pre-commit install
 """
