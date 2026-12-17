@@ -9,6 +9,7 @@ from typing import Self
 from httpx2 import AsyncClient, Limits
 
 from mure.cache.config import CacheConfig
+from mure.cache.storage import StorageConnection
 from mure.logging import Logger
 from mure.models import Request, Response
 from mure.queue import Queue
@@ -103,18 +104,6 @@ class AsyncResponseIterator(AsyncIterator[Response]):
             with contextlib.suppress(CancelledError):
                 await self._task
 
-        if self._cache is not None:
-            # the consumer may stop iterating at any time (e.g. by breaking out of the
-            # loop), which cancels this task; closing the storage must not be
-            # interrupted halfway through, otherwise connections are left dangling
-            task = asyncio.create_task(self._cache.storage.acleanup())
-
-            try:
-                await asyncio.shield(task)
-            except CancelledError:
-                await task
-                raise
-
     async def aconsume_next_response(self) -> Response | None:
         """Consume the next response.
 
@@ -123,10 +112,6 @@ class AsyncResponseIterator(AsyncIterator[Response]):
         Response | None
             Next response, or None if there are no more responses to consume.
         """
-        if self._cache is not None and not self._cache.storage.exists:
-            # make sure the storage is set up and exists
-            await self._cache.storage.asetup()
-
         if self._task is None:
             self._task = asyncio.create_task(self._afetch_responses())
             self._task.add_done_callback(self._abort_on_error)
@@ -156,6 +141,7 @@ class AsyncResponseIterator(AsyncIterator[Response]):
     async def _asend_request(
         self,
         session: AsyncClient,
+        storage: StorageConnection | None,
         request: Request,
         priority: int,
     ) -> Response:
@@ -165,6 +151,8 @@ class AsyncResponseIterator(AsyncIterator[Response]):
         ----------
         session : AsyncClient
             HTTP session to use.
+        storage : StorageConnection | None
+            Storage connection to the cache, if any.
         request : Request
             Resource to request.
         priority : int
@@ -175,9 +163,8 @@ class AsyncResponseIterator(AsyncIterator[Response]):
         Response
             The server's response.
         """
-        if self._cache is not None and (
-            response := await self._cache.storage.aget_response(request)
-        ):
+        if storage is not None and (response := await storage.aget_response(request)):
+            LOGGER.debug(f"Retrieved cached response for {request.url} with priority {priority}")
             return response
 
         try:
@@ -242,16 +229,20 @@ class AsyncResponseIterator(AsyncIterator[Response]):
 
         # a failed request (e.g. a timeout or a connection error) is most likely transient,
         # so caching it would make the failure permanent
-        if self._cache is not None and (
-            self._cache.status_codes is None or response.status in self._cache.status_codes
+        if (
+            storage is not None
+            and self._cache is not None
+            and response.status != 0
+            and (self._cache.status_codes is None or response.status in self._cache.status_codes)
         ):
-            await self._cache.storage.asave_response(request, response)
+            await storage.asave_response(request, response)
 
         return response
 
     async def _afetch_responses_worker(
         self,
         session: AsyncClient,
+        storage: StorageConnection | None,
         requests: Iterator[tuple[int, Request]],
     ):
         """Fetch responses until the shared iterator of requests is exhausted.
@@ -264,6 +255,8 @@ class AsyncResponseIterator(AsyncIterator[Response]):
         ----------
         session : AsyncClient
             HTTP session to use.
+        storage : StorageConnection | None
+            Storage connection to the cache, if any.
         requests : Iterator[tuple[int, Request]]
             Shared iterator yielding the priority and the resource to request.
         """
@@ -282,7 +275,7 @@ class AsyncResponseIterator(AsyncIterator[Response]):
 
             LOGGER.debug(f"Scheduling request with priority {priority}")
 
-            response = await self._asend_request(session, request, priority)
+            response = await self._asend_request(session, storage, request, priority)
 
             await self._queue.put(priority, response)
 
@@ -298,9 +291,12 @@ class AsyncResponseIterator(AsyncIterator[Response]):
             max_keepalive_connections=self.batch_size,
         )
 
+        # the connection is opened within this run's event loop and closed with it, so the
+        # storage itself can be reused across runs
         async with (
+            self._cache.storage.aopen() if self._cache else contextlib.nullcontext() as storage,
             AsyncClient(follow_redirects=True, http2=True, limits=limits) as session,
-            TaskGroup() as tg,
+            TaskGroup() as task_group,
         ):
             for _ in range(min(self.batch_size, self.num_requests)):
-                tg.create_task(self._afetch_responses_worker(session, requests))
+                task_group.create_task(self._afetch_responses_worker(session, storage, requests))

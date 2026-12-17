@@ -1,38 +1,26 @@
 import asyncio
 import importlib.util
 from abc import ABC, abstractmethod
-from asyncio import Lock
+from asyncio import CancelledError, Lock
+from collections.abc import AsyncGenerator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import orjson
 
 from mure.logging import Logger
 from mure.models import Request, Response
 
+if TYPE_CHECKING:
+    from databank import AsyncDatabase
+    from databank.query import QueryCollection
+
 LOGGER = Logger(__name__)
 
 
-class Storage(ABC):
-    """Abstract storage class."""
-
-    @abstractmethod
-    async def asetup(self):
-        """Set up the the storage."""
-
-    @abstractmethod
-    async def acleanup(self):
-        """Clean up the storage."""
-
-    @property
-    @abstractmethod
-    def exists(self) -> bool:
-        """Check if the storage exists.
-
-        Returns
-        -------
-        bool
-            Whether the storage exists.
-        """
+class StorageConnection(ABC):
+    """Abstract connection to a storage."""
 
     @abstractmethod
     async def asave_response(self, request: Request, response: Response):
@@ -62,43 +50,36 @@ class Storage(ABC):
         """
 
 
-class SQLiteStorage(Storage):
-    """SQLite storage for HTTP responses."""
+class Storage(ABC):
+    """Abstract storage class."""
 
-    def __init__(self):
-        """Initialize storage."""
-        if not importlib.util.find_spec("databank"):
-            raise ImportError("Install mure with the `sqlite` extra dependencies")
-
-        from databank import AsyncDatabase
-        from databank.query import QueryCollection
-
-        self.filepath = Path.cwd() / ".mure-cache.sqlite"
-
-        self._db = AsyncDatabase(f"sqlite+aiosqlite:///{self.filepath}")
-        self._queries = QueryCollection.from_file(Path(__file__).parent / "queries.sql")
-        self._lock = Lock()
-
-    @property
-    def exists(self) -> bool:
-        """Check if the storage exists.
+    @abstractmethod
+    def aopen(self) -> AbstractAsyncContextManager[StorageConnection]:
+        """Open a connection to the storage, setting it up if necessary.
 
         Returns
         -------
-        bool
-            Whether the storage exists.
+        AbstractAsyncContextManager[Connection]
+            Context manager yielding the connection and closing it on exit.
         """
-        return self.filepath.exists()
 
-    async def asetup(self):
-        """Set up the table for the storage."""
-        async with self._lock:
-            await self._db.aexecute(self._queries["create_table"])
 
-    async def acleanup(self):
-        """Close the database connection."""
-        async with self._lock:
-            await self._db.aclose()
+class SQLiteConnection(StorageConnection):
+    """Connection to a SQLite storage."""
+
+    def __init__(self, db: AsyncDatabase, queries: QueryCollection):
+        """Initialize connection.
+
+        Parameters
+        ----------
+        db : AsyncDatabase
+            Open database.
+        queries : QueryCollection
+            Queries to read and write responses.
+        """
+        self._db = db
+        self._queries = queries
+        self._lock = Lock()
 
     async def asave_response(self, request: Request, response: Response):
         """Save a response to the cache.
@@ -163,101 +144,67 @@ class SQLiteStorage(Storage):
         return None
 
 
-class MemoryStorage(Storage):
-    """Memory storage for HTTP responses."""
+class SQLiteStorage(Storage):
+    """SQLite storage for HTTP responses."""
 
-    def __init__(self):
-        """Initialize storage."""
-        self._memory: dict[str, Response] = {}
-        self._lock = Lock()
-
-    @property
-    def exists(self) -> bool:
-        """Check if the storage exists.
-
-        Returns
-        -------
-        bool
-            Whether the storage exists.
-        """
-        return True
-
-    async def asetup(self):
-        """Nothing to set up."""
-
-    async def acleanup(self):
-        """Nothing to clean up."""
-
-    async def asave_response(self, request: Request, response: Response):
-        """Save a response to the cache.
+    def __init__(self, filepath: Path | None = None):
+        """Initialize storage.
 
         Parameters
         ----------
-        request : Request
-            Resource requested.
-        response : Response
-            Response to save.
+        filepath : Path | None, optional
+            Path to the database, by default `.mure-cache.sqlite` in the current working
+            directory.
         """
-        async with self._lock:
-            self._memory[request.sha256()] = Response(
-                ok=response.ok,
-                status=response.status,
-                reason=response.reason,
-                url=response.url,
-                content=response.content,
-                encoding=response.encoding,
-                headers={header: value for header, value in response.headers.items()},
-            )
+        if not importlib.util.find_spec("databank"):
+            raise ImportError("Install mure with the `sqlite` extra dependencies")
 
-    async def aget_response(self, request: Request) -> Response | None:
-        """Get a cached response for a request.
+        self.filepath = filepath or Path.cwd() / ".mure-cache.sqlite"
+
+    @asynccontextmanager
+    async def aopen(self) -> AsyncGenerator[SQLiteConnection]:
+        """Open a connection to the database, creating the table if necessary.
+
+        Yields
+        ------
+        SQLiteConnection
+            Connection to the database.
+        """
+        from databank import AsyncDatabase
+        from databank.query import QueryCollection
+
+        queries = QueryCollection.from_file(Path(__file__).parent / "queries.sql")
+        db = AsyncDatabase(f"sqlite+aiosqlite:///{self.filepath}")
+
+        try:
+            await db.aexecute(queries["create_table"])
+            yield SQLiteConnection(db, queries)
+        finally:
+            # the consumer may stop iterating at any time (e.g. by breaking out of the
+            # loop), which cancels this task; closing the database must not be
+            # interrupted halfway through, otherwise connections are left dangling
+            task = asyncio.create_task(db.aclose())
+
+            try:
+                await asyncio.shield(task)
+            except CancelledError:
+                await task
+                raise
+
+
+class FileConnection(StorageConnection):
+    """Connection to a file storage."""
+
+    def __init__(self, directory: Path):
+        """Initialize connection.
 
         Parameters
         ----------
-        request : Request
-            Resource to request.
-
-        Returns
-        -------
-        Response | None
-            Cached response, or None if not found.
+        directory : Path
+            Directory holding the responses.
         """
-        async with self._lock:
-            if response := self._memory.get(request.sha256()):
-                response.is_cached = True
-                return response
-
-        return None
-
-
-class FileStorage(Storage):
-    """File storage for HTTP responses."""
-
-    def __init__(self):
-        """Initialize storage."""
-        if not importlib.util.find_spec("msgpack"):
-            raise ImportError("Install mure with the `msgpack` extra dependencies")
-
-        self.directory = Path.cwd() / ".mure-cache"
+        self.directory = directory
         self._lock = Lock()
-
-    @property
-    def exists(self) -> bool:
-        """Check if the storage exists.
-
-        Returns
-        -------
-        bool
-            Whether the storage exists.
-        """
-        return self.directory.exists()
-
-    async def asetup(self):
-        """Set up the file storage."""
-        self.directory.mkdir(parents=True, exist_ok=True)
-
-    async def acleanup(self):
-        """Nothing to clean up."""
 
     async def asave_response(self, request: Request, response: Response):
         """Save a response to the cache.
@@ -271,7 +218,7 @@ class FileStorage(Storage):
         """
         async with self._lock:
             try:
-                # file I/O would otherwise block the event loop and all requests in flight
+                # file i/o would otherwise block the event loop and all requests in flight
                 await asyncio.to_thread(self._save_response, request, response)
             except Exception as error:
                 LOGGER.warning(f"Failed to save response for {request.netloc}: {error}")
@@ -342,3 +289,106 @@ class FileStorage(Storage):
             headers=data["headers"],
             is_cached=True,
         )
+
+
+class FileStorage(Storage):
+    """File storage for HTTP responses."""
+
+    def __init__(self, directory: Path | None = None):
+        """Initialize storage.
+
+        Parameters
+        ----------
+        directory : Path | None, optional
+            Directory holding the responses, by default `.mure-cache` in the current
+            working directory.
+        """
+        if not importlib.util.find_spec("msgpack"):
+            raise ImportError("Install mure with the `msgpack` extra dependencies")
+
+        self.directory = directory or Path.cwd() / ".mure-cache"
+
+    @asynccontextmanager
+    async def aopen(self) -> AsyncGenerator[FileConnection]:
+        """Open a connection to the directory, creating it if necessary.
+
+        Yields
+        ------
+        FileConnection
+            Connection to the directory.
+        """
+        self.directory.mkdir(parents=True, exist_ok=True)
+        yield FileConnection(self.directory)
+
+
+class MemoryConnection(StorageConnection):
+    """Connection to a memory storage."""
+
+    def __init__(self, memory: dict[str, Response]):
+        """Initialize connection.
+
+        Parameters
+        ----------
+        memory : dict[str, Response]
+            Responses by the hash of their request, shared with the storage.
+        """
+        self._memory = memory
+
+    async def asave_response(self, request: Request, response: Response):
+        """Save a response to the cache.
+
+        Parameters
+        ----------
+        request : Request
+            Resource requested.
+        response : Response
+            Response to save.
+        """
+        # a copy, so that consumers cannot alter what is cached
+        self._memory[request.sha256()] = Response(
+            ok=response.ok,
+            status=response.status,
+            reason=response.reason,
+            url=response.url,
+            content=response.content,
+            encoding=response.encoding,
+            headers=dict(response.headers.items()),
+            is_cached=True,
+        )
+
+    async def aget_response(self, request: Request) -> Response | None:
+        """Get a cached response for a request.
+
+        Parameters
+        ----------
+        request : Request
+            Resource to request.
+
+        Returns
+        -------
+        Response | None
+            Cached response, or None if not found.
+        """
+        if response := self._memory.get(request.sha256()):
+            return response
+
+        return None
+
+
+class MemoryStorage(Storage):
+    """Memory storage for HTTP responses, living as long as the storage object."""
+
+    def __init__(self):
+        """Initialize storage."""
+        self._memory: dict[str, Response] = {}
+
+    @asynccontextmanager
+    async def aopen(self) -> AsyncGenerator[MemoryConnection]:
+        """Open a connection to the memory.
+
+        Yields
+        ------
+        MemoryConnection
+            Connection to the memory.
+        """
+        yield MemoryConnection(self._memory)

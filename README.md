@@ -193,22 +193,26 @@ You can enable caching to avoid requesting the same resources over and over agai
 
 ```python
 >>> import mure
->>> from mure.cache import Cache
+>>> from mure.cache.config import CacheConfig
+>>> from mure.cache.storage import SQLiteStorage
 >>> resources = [
 ...     {"url": "https://httpbin.org/post"},
 ...     {"url": "https://httpbin.org/post", "json": {"foo": "bar"}},
 ...     {"url": "https://httpbin.org/post"},
 ... ]
->>> responses = mure.post(resources, cache=Cache.SQLITE)
+>>> cache = CacheConfig(storage=SQLiteStorage())
+>>> responses = mure.post(resources, cache=cache)
 ```
 
 This will make only two requests and use the hit from the cache for the last resource. Two resources are considered identical if the SHA256 hash over their method, URL, headers, parameters and body matches, so a changing header (e.g. a fresh token) is enough to miss the cache. The `timeout` is not part of the hash. The responses are stored in a local SQLite database `.mure-cache.sqlite` in the current working directory.
 
 Note that you have to install [the SQLite extras](https://github.com/severinsimmler/mure/blob/master/pyproject.toml#L14-L17).
 
-You can also use the in-memory storage with `Cache.MEMORY`. This cache only persists within the same function call, i.e. calling `mure.post()` twice will create two separate caches.
+You can also use the in-memory storage with `MemoryStorage()`. Its responses live as long as the storage object, i.e. passing the same `CacheConfig` to two calls of `mure.post()` reuses the responses of the first call.
 
-There is also a `Cache.FILE` which stores the responses on disk (in a folder `.mure-cache` in the current working directory).
+There is also a `FileStorage()` which stores the responses on disk (in a folder `.mure-cache` in the current working directory).
+
+A `CacheConfig` (and its storage) can be reused across any number of calls. To only cache certain responses, pass e.g. `status_codes=frozenset({HTTPStatus.OK})`.
 
 > [!NOTE]
-> Caching does not respect any `Cache-Control` HTTP headers or something like that. It just writes all responses, including unsuccessful ones (e.g. `404` or `500`), into the cache and may reuse them instead of firing another request. There is also no TTL mechanism. Requests that failed without a response from the server (`status` `0`, e.g. a timeout or a connection error) are not cached, since they are most likely transient.
+> Caching does not respect any `Cache-Control` HTTP headers or something like that. Unless `status_codes` is set, it just writes all responses, including unsuccessful ones (e.g. `404` or `500`), into the cache and may reuse them instead of firing another request. There is also no TTL mechanism. Requests that failed without a response from the server (`status` `0`, e.g. a timeout or a connection error) are not cached, since they are most likely transient.

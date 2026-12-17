@@ -4,7 +4,7 @@ from http import HTTPStatus
 from mure.cache.storage import Storage
 
 
-@dataclass
+@dataclass(frozen=True)
 class CacheConfig:
     """Configuration for the cache."""
 
