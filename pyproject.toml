@@ -1,6 +1,6 @@
 [project]
 name = "mure"
-version = "6.0.0"
+version = "6.1.0"
 description = "Perform multiple HTTP requests concurrently – without worrying about async/await."
 authors = [{ name = "Severin Simmler", email = "s.simmler@snapaddy.com" }]
 requires-python = ">=3.11"
